@@ -1,0 +1,10 @@
+name = "ptx-memory-consistency-model"
+version = "0.1.0"
+defaultTargets = ["ptx-memory-consistency-model"]
+
+[[lean_lib]]
+name = "PtxMemoryConsistencyModel"
+
+[[lean_exe]]
+name = "ptx-memory-consistency-model"
+root = "Main"
