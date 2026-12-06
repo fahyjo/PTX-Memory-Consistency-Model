@@ -1,6 +1,17 @@
-import PtxMemoryConsistencyModel.Common
+abbrev Addr := Nat
+abbrev Val := Nat
+abbrev Reg := Nat
 
-namespace PTX
+structure ThreadId where
+  gpu : Nat
+  cta : Nat
+  thread: Nat
+  deriving DecidableEq, Repr, Inhabited
+
+inductive Operand
+  | imm (v : Val)
+  | reg (r : Reg)
+  deriving DecidableEq, Repr
 
 inductive Scope
   | cta
@@ -9,8 +20,8 @@ inductive Scope
   deriving DecidableEq, Repr, Inhabited
 
 def Scope.includes : Scope → ThreadId → ThreadId → Bool
-  | .cta, t, u => t.gpu == u.gpu && t.cta == u.cta
-  | .gpu, t, u => t.gpu == u.gpu
+  | .cta, t₁, t₂ => t₁.gpu == t₂.gpu && t₁.cta == t₂.cta
+  | .gpu, t₁, t₂ => t₁.gpu == t₂.gpu
   | .sys, _, _ => true
 
 inductive ReadSem
@@ -26,8 +37,6 @@ inductive WriteSem
   deriving DecidableEq, Repr
 
 inductive FenceSem
-  | acquire
-  | release
   | acqRel
   | sc
   deriving DecidableEq, Repr
@@ -75,6 +84,14 @@ def addr? : Event → Option Addr
   | ⟨_, .write _ a _⟩ => some a
   | _ => none
 
+def readSrc? : Event → Option Addr
+  | ⟨_, .read _ _ a⟩ => some a
+  | _ => none
+
+def readDst? : Event → Option Reg
+  | ⟨_, .read _ r _⟩ => some r
+  | _ => none
+
 def barId? : Event → Option Nat
   | ⟨_, .barArrive id⟩ => some id
   | ⟨_, .barWait id⟩ => some id
@@ -109,14 +126,20 @@ def isReleaseWrite : Event → Bool
   | _ => false
 
 def isAcquireFence : Event → Bool
-  | ⟨_, .fence .acquire _⟩ => true
   | ⟨_, .fence .acqRel _⟩ => true
   | ⟨_, .fence .sc _⟩ => true
   | _ => false
 
 def isReleaseFence : Event → Bool
-  | ⟨_, .fence .release _⟩ => true
   | ⟨_, .fence .acqRel _⟩ => true
+  | ⟨_, .fence .sc _⟩ => true
+  | _ => false
+
+def isFence : Event → Bool
+  | ⟨_, .fence _ _⟩ => true
+  | _ => false
+
+def isFenceSc : Event → Bool
   | ⟨_, .fence .sc _⟩ => true
   | _ => false
 
@@ -138,13 +161,77 @@ def mutuallyScoped (e₁ e₂ : Event) : Bool :=
   | some s₁, some s₂ => s₁.includes e₁.tid e₂.tid && s₂.includes e₂.tid e₁.tid
   | _, _ => false
 
-theorem isStrong_iff_scope (e : Event) : e.isStrong = e.scope?.isSome := by
-  rcases e with ⟨t, op⟩
-  cases op with
-  | read sem _ _ => cases sem <;> rfl
-  | write sem _ _ => cases sem <;> rfl
-  | _ => rfl
+def conflict (e₁ e₂ : Event) : Bool :=
+  e₁.overlap e₂ && (e₁.isWrite || e₂.isWrite)
 
 end Event
 
-end PTX
+inductive Instr
+  | ld (sem : ReadSem) (reg : Reg) (addr : Addr)
+  | st (sem : WriteSem) (addr : Addr) (val : Operand)
+  | atom (sem : AtomSem) (s : Scope) (reg : Reg) (addr : Addr) (val : Operand)
+  | fence (sem : FenceSem) (s : Scope)
+  | barSync (id : Nat)
+  | barArrive (id : Nat)
+  deriving DecidableEq, Repr
+
+def Instr.ops : Instr → List Operation
+  | .ld sem reg addr => [.read sem reg addr]
+  | .st sem addr val => [.write sem addr val]
+  | .atom sem s reg addr val =>
+    let (rsem, wsem) := sem.split s;
+    [.read rsem reg addr, .write wsem addr val]
+  | .fence sem s => [.fence sem s]
+  | .barSync id => [.barArrive id, .barWait id]
+  | .barArrive id => [.barArrive id]
+
+def Instr.isAtom : Instr → Bool
+  | .atom .. => true
+  | _ => false
+
+structure Thread where
+  id   : ThreadId
+  instr : List Instr
+  deriving DecidableEq, Repr
+
+def Thread.events (t : Thread) : List Event :=
+  t.instr.flatMap fun i => i.ops.map fun o => ⟨t.id, o⟩
+
+def Thread.isRMWRead (t : Thread) : List Bool :=
+  t.instr.flatMap fun i => i.ops.zipIdx.map fun (_, k) => i.isAtom && k == 0
+
+structure Program where
+  threads : List Thread
+  deriving DecidableEq, Repr
+
+def Program.events (P : Program) : List Event :=
+  P.threads.flatMap (·.events)
+
+def Program.isRMWRead (P : Program) : List Bool :=
+  P.threads.flatMap (·.isRMWRead)
+
+def Program.size (P : Program) : Nat := P.events.length
+
+def Program.wellFormed (P : Program) : Bool :=
+  let tids := P.threads.map (·.id)
+  let tidsUnique := tids.eraseDups.length == tids.length
+  let bidsUnique := P.threads.all fun t =>
+    let ops := t.events.map (·.op)
+    let barArrives := ops.filterMap fun | .barArrive id => some id | _ => none
+    let barWaits := ops.filterMap fun | .barWait id => some id | _ => none
+    barArrives.eraseDups.length == barArrives.length && barWaits.eraseDups.length == barWaits.length
+  tidsUnique && bidsUnique
+
+abbrev WFProgram := { P : Program // P.wellFormed = true }
+
+abbrev WFProgram.events (P : WFProgram) : List Event := P.val.events
+
+abbrev WFProgram.isRMWRead (P : WFProgram) : List Bool := P.val.isRMWRead
+
+abbrev WFProgram.size (P : WFProgram) : Nat := P.val.size
+
+theorem Thread.isRMWRead_length (t : Thread) : t.isRMWRead.length = t.events.length := by
+  simp [Thread.isRMWRead, Thread.events, List.length_flatMap]
+
+theorem Program.isRMWRead_length (P : Program) : P.isRMWRead.length = P.events.length := by
+  simp [Program.isRMWRead, Program.events, List.length_flatMap, Thread.isRMWRead_length]
