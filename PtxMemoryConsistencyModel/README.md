@@ -7,4 +7,4 @@ This repo formalizes the PTX 6.0 memory consistency model in Lean 4.
 - [Event.lean]()
     - instruction, program, operations, events
 - [Relation.lean]()
-    - relation linrary between events
+    - relation linrary between events and events
