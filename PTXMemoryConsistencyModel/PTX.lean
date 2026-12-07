@@ -29,7 +29,8 @@ def po (E : Vector Event n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
   Relation.ofFn fun x y => (e x).tid == (e y).tid && x.val < y.val
 
-def WellFormedPo (po : Relation n) : Prop := ∀ x y z, po.get x z = true → po.get z y = true → po.get x y = true
+def WellFormedPo (po : Relation n) : Prop :=
+    ∀ x y z, po.get x z = true → po.get z y = true → po.get x y = true
 
 theorem po_sound {E : Vector Event n} {po : Relation n} (hpo : po = PTX.po E) : WellFormedPo po := by
     unfold WellFormedPo
@@ -59,14 +60,14 @@ def dep (E : Vector Event n) (po rmw : Relation n) : Relation n :=
     match (e r), (e w) with
     | ⟨_, .read _ r₁ _⟩, ⟨_, .write _ _ (.reg r₂)⟩ =>
       let anyIntermediate := (List.finRange n).any fun k =>
-        (po.get r k && po.get k w) && (!rmw.get k w) && (e k).readDst? == r₂
+        (po.get r k && po.get k w) && (!rmw.get k w) && (e k).readDst? == some r₂
       (po.get r w) && (r₁ == r₂) && (!rmw.get r w) && !anyIntermediate
     | _, _ => false
 
 def syncBarrier (E : Vector Event n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
   Relation.ofFn fun b₁ b₂ =>
-    (((e b₁).isBarWait || (e b₁).isBarArrive) && (e b₂).isBarWait)
+    ((e b₁).isBarArrive) && (e b₂).isBarWait
       && ((e b₁).barId? == (e b₂).barId?)
       && ((e b₁).tid != (e b₂).tid)
       && (Scope.includes .cta (e b₁).tid (e b₂).tid)
@@ -74,10 +75,10 @@ def syncBarrier (E : Vector Event n) : Relation n :=
 def ms (E : Vector Event n) (po : Relation n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
   Relation.ofFn fun x y =>
-    let po := po.get x y || po.get y x
+    let poRelated := po.get x y || po.get y x
     let scope := (e x).isStrong && (e y).isStrong && (e x).mutuallyScoped (e y)
     let overlap := !((e x).isMemory && (e y).isMemory) || (e x).overlap (e y)
-    (x != y) && ((po || scope) && overlap)
+    (x != y) && ((poRelated || scope) && overlap)
 
 inductive PatternRel (po poLoc : Fin n → Fin n → Prop) (isReleaseWrite isReleaseFence isStrongWrite : Fin n → Prop) : Fin n → Fin n → Prop
   | merge {x : Fin n} : isReleaseWrite x → PatternRel po poLoc isReleaseWrite isReleaseFence isStrongWrite x x
@@ -86,7 +87,7 @@ inductive PatternRel (po poLoc : Fin n → Fin n → Prop) (isReleaseWrite isRel
 
 def patternRel (E : Vector Event n) (po poLoc : Relation n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
-  let merge := (Relation.new_iden).domRestrict (fun x => (e x).isReleaseWrite)
+  let merge := (Relation.iden).domRestrict (fun x => (e x).isReleaseWrite)
   let split := (poLoc.domRestrict (fun x => (e x).isReleaseWrite)).rngRestrict (fun y => (e y).isWrite && (e y).isStrong)
   let fence := (po.domRestrict (fun x => (e x).isReleaseFence)).rngRestrict (fun y => (e y).isWrite && (e y).isStrong)
   (merge.union split).union fence
@@ -133,7 +134,7 @@ inductive PatternAcq (po poLoc : Fin n → Fin n → Prop) (isAcquireRead isAcqu
 
 def patternAcq (E : Vector Event n) (po poLoc : Relation n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
-  let merge := (Relation.new_iden).domRestrict (fun x => (e x).isAcquireRead)
+  let merge := (Relation.iden).domRestrict (fun x => (e x).isAcquireRead)
   let split := (poLoc.domRestrict (fun x => (e x).isRead && (e x).isStrong)).rngRestrict (fun y => (e y).isAcquireRead)
   let fence := (po.domRestrict (fun x => (e x).isRead && (e x).isStrong)).rngRestrict (fun y => (e y).isAcquireFence)
   (merge.union split).union fence
@@ -548,7 +549,7 @@ inductive CauseBase (po sw : Fin n → Fin n → Prop) : Fin n → Fin n → Pro
 def causeBase (po sw : Relation n) : Relation n :=
   ((po.opt.comp sw).comp po.opt).plus
 
-theorem causeBase_iff_eq_CauseBase (po sw : Relation n) (htrans : ∀ x y z, po.get x z → po.get z y → po.get x y)
+theorem causeBase_iff_eq_CauseBase (po sw : Relation n) (hWfPo : WellFormedPo po)
     (x y : Fin n) : (causeBase po sw).get x y = true ↔ CauseBase po.toProp sw.toProp x y := by
   constructor
   · intro h
@@ -606,7 +607,7 @@ theorem causeBase_iff_eq_CauseBase (po sw : Relation n) (htrans : ∀ x y z, po.
           · simp
             right
             simp only [Relation.get_toProp] at hpoxz
-            exact htrans x k' z hpoxz hpozk'
+            exact hWfPo x k' z hpoxz hpozk'
         have hcbxy : ((po.opt.comp sw).comp po.opt).get x y = true := by
           simp only [Relation.comp_eq_true]
           exact ⟨k, ⟨k', hpoxk', hsw⟩, hpoky⟩
@@ -631,7 +632,7 @@ theorem causeBase_iff_eq_CauseBase (po sw : Relation n) (htrans : ∀ x y z, po.
           · simp
             right
             simp only [Relation.get_toProp] at hpozy
-            exact htrans k y z hpokz hpozy
+            exact hWfPo k y z hpokz hpozy
         have hcb : ((po.opt.comp sw).comp po.opt).get x y = true := by
           simp only [Relation.comp_eq_true]
           exact ⟨k, ⟨k', hpoxk', hsw⟩, hpoky⟩
@@ -647,7 +648,7 @@ theorem causeBase_iff_eq_CauseBase (po sw : Relation n) (htrans : ∀ x y z, po.
           · simp
             right
             simp only [Relation.get_toProp] at hpozy
-            exact htrans k y z hpokz hpozy
+            exact hWfPo k y z hpokz hpozy
         have hwy : ((po.opt.comp sw).comp po.opt).get w y = true := by
           simp only [Relation.comp_eq_true]
           exact ⟨k, ⟨k', hpowk', hsw⟩, hpoky⟩

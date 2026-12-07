@@ -29,11 +29,11 @@ def toProp (r : Relation n) : Fin n → Fin n → Prop := fun i j => r.get i j =
   simp [toProp]
 
 /-! Constructors -/
-def new_iden : Relation n :=
+def iden : Relation n :=
   ofFn fun i j => i == j
 
-@[simp] theorem get_new_iden (i j : Fin n):
-    new_iden.get i j = (i == j) := by simp [new_iden]
+@[simp] theorem get_iden (i j : Fin n):
+    iden.get i j = (i == j) := by simp [iden]
 
 def new_empty (n : Nat) : Relation n :=
   ofFn fun _ _ => false
