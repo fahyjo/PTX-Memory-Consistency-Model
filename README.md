@@ -5,8 +5,8 @@ This repo formalizes the PTX 6.0 memory consistency model in Lean 4.
 - [PTX.lean](PTXMemoryConsistencyModel/PTX.lean)
     - Formalizes the static relations, witness relations, and derived relations that define the set of candidate execution graphs for a given PTX program
     - Formalizes the six axioms that determine whether a given candidate execution graph is legal
-    - `enumerate : Program -> List Execution` generates every well-formed candidate execution graph
-    - `consistent : Execution -> Boolean` determines whether a given candidate execution graph is legal
+    - `enumerate Program  : List Execution` generates every well-formed candidate execution graph
+    - `consistent Execution : Boolean` determines whether a given candidate execution graph is legal
     - Verifies that forbidden outcomes for standard litmus tests are rejected two ways:
         - Enumerate and check all candidate execution graphs, and ensure that no accepted executions produce the forbidden outcomes
         - Given a program and a forbidden outcome, directly derive the contradiction from the axioms
@@ -24,7 +24,6 @@ This repo formalizes the PTX 6.0 memory consistency model in Lean 4.
     - Finite binary relations over `Fin n` as boolean matrices: the relational operators, closures and checks that define the edges between the events of a candidate execution graph
 
 ## Memory Consistency Model
-Scoped, weak
 
 ### Static Relations
 Static relations are a function of the PTX program and include the following:
@@ -76,11 +75,16 @@ Static relations are a function of the PTX program and include the following:
 - Therefore, we know that all memory operations issued by the release thread prior to the release pattern have been executed and are visible to all memory operations issued by the acquire thread subsequent to the acquire pattern.
 
 ### Witness Relations
-Witness relations
+The product of the witness relations produces the set of candidate execution graphs for a given program.
 #### rf (Reads-From)
+- Relates write operation w to read operation r if r returns the value written by w
+- For a given r, the set of candidate writes consists of all overlapping write operations
+- A given r can also have no rf source and therefore returns the initial value of memory (0 in ths project)
+- `enumerateRf (E : Vector Event n) : List (Relation n)` computes the product of w, r pairs across all reads and candidate writes (including no rf source)
 #### co (Coherence Order)
 #### sc (Fence-Sc Order)
-
+- Acyclic, partial order that relates every pair of morally strong fence.sc operations.
+- `enumerateSc (E : Vector Event n) : List (Relation n)` computes the product of orderings of a pair of morally strong fence.sc operations (f -> f' vs f' -> f) across all pairs of morally strong fence.sc operations
 ### Derived Relations
 
 ### Axioms
