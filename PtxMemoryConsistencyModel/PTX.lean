@@ -1,5 +1,5 @@
-import PtxMemoryConsistencyModel.Event
-import PtxMemoryConsistencyModel.Relation
+import PTXMemoryConsistencyModel.Event
+import PTXMemoryConsistencyModel.Relation
 
 namespace PTX
 
