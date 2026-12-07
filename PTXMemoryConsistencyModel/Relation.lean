@@ -35,7 +35,7 @@ def iden : Relation n :=
 @[simp] theorem get_iden (i j : Fin n):
     iden.get i j = (i == j) := by simp [iden]
 
-def new_empty (n : Nat) : Relation n :=
+def empty (n : Nat) : Relation n :=
   ofFn fun _ _ => false
 
 def plusStep (r : Relation n) (k : Fin n) : Relation n :=
@@ -48,14 +48,14 @@ def plus (r : Relation n) : Relation n :=
   (List.finRange n).foldl plusStep r
 
 /-! Predicates -/
-def empty (r : Relation n) : Bool :=
+def isEmpty (r : Relation n) : Bool :=
   (List.finRange n).all fun i =>
     (List.finRange n).all fun j =>
       !r.get i j
 
 @[simp] theorem empty_eq_true (r : Relation n) :
-    r.empty = true ↔ ∀ i j, r.get i j = false := by
-  simp only [empty, List.all_eq_true, List.mem_finRange, true_implies]
+    r.isEmpty = true ↔ ∀ i j, r.get i j = false := by
+  simp only [isEmpty, List.all_eq_true, List.mem_finRange, true_implies]
   apply forall_congr'; intro i; apply forall_congr'; intro j
   cases r.get i j <;> simp
 

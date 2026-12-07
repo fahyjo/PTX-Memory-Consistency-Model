@@ -33,19 +33,19 @@ def WellFormedPo (po : Relation n) : Prop :=
     ∀ x y z, po.get x z = true → po.get z y = true → po.get x y = true
 
 theorem po_sound {E : Vector Event n} {po : Relation n} (hpo : po = PTX.po E) : WellFormedPo po := by
-    unfold WellFormedPo
-    intro x y z hxz hzy
-    rw [hpo] at hxz hzy
-    unfold PTX.po at hxz hzy
-    simp at hxz hzy
-    obtain ⟨heq, hlt⟩ := hxz
-    obtain ⟨heq', hlt'⟩ := hzy
-    rw [heq'] at heq
-    have hlt'' : x < y := Fin.lt_trans hlt hlt'
-    rw [hpo]
-    unfold PTX.po
-    simp
-    exact ⟨heq, hlt''⟩
+  unfold WellFormedPo
+  intro x y z hxz hzy
+  rw [hpo] at hxz hzy
+  unfold PTX.po at hxz hzy
+  simp at hxz hzy
+  obtain ⟨heq, hlt⟩ := hxz
+  obtain ⟨heq', hlt'⟩ := hzy
+  rw [heq'] at heq
+  have hlt'' : x < y := Fin.lt_trans hlt hlt'
+  rw [hpo]
+  unfold PTX.po
+  simp
+  exact ⟨heq, hlt''⟩
 
 def poLoc (E : Vector Event n) (po : Relation n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
@@ -79,6 +79,35 @@ def ms (E : Vector Event n) (po : Relation n) : Relation n :=
     let scope := (e x).isStrong && (e y).isStrong && (e x).mutuallyScoped (e y)
     let overlap := !((e x).isMemory && (e y).isMemory) || (e x).overlap (e y)
     (x != y) && ((poRelated || scope) && overlap)
+
+def WellFormedMs (ms : Relation n) : Prop :=
+    ∀ x y, ms.get x y → x ≠ y ∧ ms.get y x
+
+theorem ms_sound {E : Vector Event n} {po ms : Relation n} (hms : ms = PTX.ms E po) : WellFormedMs ms := by
+  unfold WellFormedMs
+  intro x y hxy
+  rw [hms] at hxy
+  unfold PTX.ms at hxy
+  simp at hxy
+  obtain ⟨hirr, ⟨h1, h2⟩⟩ := hxy
+  constructor
+  · exact hirr
+  · rw [hms]
+    unfold PTX.ms
+    simp
+    constructor
+    · exact Ne.symm hirr
+    · constructor
+      · rcases h1 with (hxy | hyx) | h3
+        · exact .inl (.inr hxy)
+        · exact .inl (.inl hyx)
+        · obtain ⟨⟨hx, hy⟩ , hscope⟩ := h3
+          right
+          exact ⟨⟨hy, hx⟩, Event.mutuallyScoped_symm hscope⟩
+      · rcases h2 with ⟨hx | hy⟩ | ho
+        · exact .inl (.inr hx)
+        · exact .inl (.inl hy)
+        · exact .inr (Event.overlap_symm ho)
 
 inductive PatternRel (po poLoc : Fin n → Fin n → Prop) (isReleaseWrite isReleaseFence isStrongWrite : Fin n → Prop) : Fin n → Fin n → Prop
   | merge {x : Fin n} : isReleaseWrite x → PatternRel po poLoc isReleaseWrite isReleaseFence isStrongWrite x x
@@ -187,7 +216,7 @@ def enumerateRf (E : Vector Event n) : List (Relation n) :=
         (List.finRange n).filter fun w =>
           (e w).isWrite && (e w).overlap (e r)
       (r, none :: candidateWrites.map Option.some)
-  rfSources.foldl (init := [Relation.new_empty n]) fun acc (r, ws) =>
+  rfSources.foldl (init := [Relation.empty n]) fun acc (r, ws) =>
     acc.flatMap fun rel =>
       ws.map fun w =>
         match w with
@@ -251,14 +280,14 @@ def enumerateCo (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
         ms.get w₁ w₂
   let relations : List (List (Relation n)) :=
     msMw.map fun (ms, mw) =>
-      let rs := ms.foldl (init := [Relation.new_empty n]) fun acc (w₁, w₂) =>
+      let rs := ms.foldl (init := [Relation.empty n]) fun acc (w₁, w₂) =>
         acc.flatMap fun r =>
           [r.addEdge w₁ w₂, r.addEdge w₂ w₁]
       let rs := mw.foldl (init := rs) fun acc (w₁, w₂) =>
         acc.flatMap fun r =>
           [r, r.addEdge w₁ w₂, r.addEdge w₂ w₁]
       rs.filter fun r => r.irreflexive && r.transitive
-  relations.foldl (init := [Relation.new_empty n]) fun acc rs =>
+  relations.foldl (init := [Relation.empty n]) fun acc rs =>
     acc.flatMap fun rel =>
       rs.map fun r => rel.union r
 
@@ -294,7 +323,7 @@ def enumerateSc (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
     fences.zipIdx.flatMap fun (f, idx) =>
       (fences.drop (idx + 1)).filterMap fun f' =>
         if ms.get f f' then some (f, f') else none
-  msFences.foldl (init := [Relation.new_empty n]) fun acc (f, f') =>
+  msFences.foldl (init := [Relation.empty n]) fun acc (f, f') =>
     let acc' := acc.flatMap fun rel =>
       [rel.addEdge f f', rel.addEdge f' f]
     acc'.filter fun rel => rel.acyclic
@@ -302,7 +331,7 @@ def enumerateSc (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
 def WellFormedSc (E : Vector Event n) (sc ms : Relation n) : Prop :=
   (∀ f f', sc.get f f' = true →
       E[f].isFenceSc = true ∧ E[f'].isFenceSc = true ∧ ms.get f f' = true) ∧
-  (∀ f f', E[f].isFenceSc = true → E[f'].isFenceSc = true → ms.get f f' = true →
+  (∀ f f', f ≠ f' → E[f].isFenceSc = true → E[f'].isFenceSc = true → ms.get f f' = true →
       sc.get f f' = true ∨ sc.get f' f = true) ∧
   sc.acyclic = true
 
@@ -314,7 +343,7 @@ def wellFormedSc (E : Vector Event n) (sc ms : Relation n) : Bool :=
   let everyMsPair :=
     (List.finRange n).all fun f =>
       (List.finRange n).all fun f' =>
-        !((e f).isFenceSc && (e f').isFenceSc && ms.get f f') || sc.get f f' || sc.get f' f
+        !((f != f') && (e f).isFenceSc && (e f').isFenceSc && ms.get f f') || sc.get f f' || sc.get f' f
   msFenceToFence && everyMsPair && sc.acyclic
 
 theorem wellFormedSc_iff_eq_WellFormedSc {E: Vector Event n} {sc ms : Relation n} :
@@ -331,12 +360,13 @@ theorem wellFormedSc_iff_eq_WellFormedSc {E: Vector Event n} {sc ms : Relation n
       rw [← Fin.getElem_fin, ← Fin.getElem_fin, and_assoc] at h1
       exact h1
     · constructor
-      · intro f f' hFf hFf' hms
+      · intro f f' hneq hFf hFf' hms
         specialize h2 f f'
-        rw [← Fin.getElem_fin, ← Fin.getElem_fin, or_assoc, or_assoc, or_assoc,
+        rw [← Fin.getElem_fin, ← Fin.getElem_fin, or_assoc, or_assoc, or_assoc, or_assoc,
             ← Bool.not_eq_true, ← Bool.not_eq_true, ← Bool.not_eq_true,
-            ← Decidable.imp_iff_not_or, ← Decidable.imp_iff_not_or, ← Decidable.imp_iff_not_or] at h2
-        exact h2 hFf hFf' hms
+            ← Decidable.imp_iff_not_or, ← Decidable.imp_iff_not_or, ← Decidable.imp_iff_not_or,
+            Decidable.or_iff_not_imp_left] at h2
+        exact h2 hneq hFf hFf' hms
       · simp
         exact h3
   · intro h
@@ -350,15 +380,16 @@ theorem wellFormedSc_iff_eq_WellFormedSc {E: Vector Event n} {sc ms : Relation n
       exact h1 f f' hsc
     · constructor
       · intro f f'
-        rw [← Fin.getElem_fin, ← Fin.getElem_fin, or_assoc, or_assoc, or_assoc,
+        rw [← Fin.getElem_fin, ← Fin.getElem_fin, or_assoc, or_assoc, or_assoc, or_assoc,
             ← Bool.not_eq_true, ← Bool.not_eq_true, ← Bool.not_eq_true,
-            ← Decidable.imp_iff_not_or, ← Decidable.imp_iff_not_or, ← Decidable.imp_iff_not_or]
+            ← Decidable.imp_iff_not_or, ← Decidable.imp_iff_not_or, ←
+            Decidable.imp_iff_not_or, Decidable.or_iff_not_imp_left]
         exact h2 f f'
       · intro f
         simp at h3
         exact h3 f
 
-theorem enumerateSc_sound {E: Vector Event n} {sc ms : Relation n} (hsc : sc ∈ enumerateSc E ms) :
+theorem enumerateSc_sound {E: Vector Event n} {sc ms : Relation n} (hsc : sc ∈ enumerateSc E ms) (hWfMs : WellFormedMs ms) :
     WellFormedSc E sc ms := by sorry
 
 /-! Derived Relations -/
@@ -733,7 +764,7 @@ def coherence : Bool := (((X.cause.domRestrict X.isWrite).rngRestrict X.isWrite)
 
 def fenceSc : Bool := (X.sc.comp X.cause).irreflexive
 
-def atomicity : Bool := (((X.ms.intersect X.fr).comp (X.ms.intersect X.co)).intersect X.rmw).empty
+def atomicity : Bool := (((X.ms.intersect X.fr).comp (X.ms.intersect X.co)).intersect X.rmw).isEmpty
 
 def noThinAir : Bool := (X.rf.union X.dep).acyclic
 
@@ -883,6 +914,7 @@ theorem co_false_from_asym {w w' : Fin n} (hco : X.co.get w w' = true) (hco' : X
 
 structure IsWf : Prop where
   wf_po : WellFormedPo X.po
+  wf_ms : WellFormedMs X.ms
   wf_rf : WellFormedRf X.events X.rf
   wf_sc : WellFormedSc X.events X.sc X.ms
   wf_co : WellFormedCo X.events X.co X.ms
@@ -891,7 +923,7 @@ theorem isWf_of_mem_enumerate {P : WFProgram} {X : Execution P.size}
     (hX : X ∈ enumerate P) : IsWf X := by
   simp only [enumerate, List.mem_flatMap, List.mem_map] at hX
   obtain ⟨_, hrf, _, hsc, _, hco, rfl⟩ := hX
-  exact ⟨po_sound rfl, enumerateRf_sound hrf, enumerateSc_sound hsc, enumerateCo_sound hco⟩
+  exact ⟨po_sound rfl, ms_sound rfl, enumerateRf_sound hrf, enumerateSc_sound hsc (ms_sound rfl), enumerateCo_sound hco⟩
 
 structure IsDerived : Prop where
   obs_eq : X.obs = PTX.obs X.ms X.rf X.rmw
@@ -1256,7 +1288,7 @@ theorem sb_forbidden (X : Execution sb.size) (hX : X ∈ enumerate sb) (hc : X.c
     subst hXeq; dsimp only; decide +kernel
   have hUniq2 : ∀ w : Fin sb.size, X.events[w].isWrite = true → X.events[w].overlap X.events[r0] → w = w1 := by
     subst hXeq; dsimp only; decide +kernel
-  rcases hWf.wf_sc.2.1 f0 f1 hFf0 hFf1 hmsf0f1 with hsc1 | hsc2
+  rcases hWf.wf_sc.2.1 f0 f1 (by decide) hFf0 hFf1 hmsf0f1 with hsc1 | hsc2
   · have hsw : X.sw.get f0 f1 = true := X.sw_from_Sw_sc hsc1 hD
     have hpo1 : X.po.get w0 f0 = true := by
       subst hXeq; dsimp only; decide +kernel

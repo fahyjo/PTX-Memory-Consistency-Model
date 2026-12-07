@@ -156,10 +156,14 @@ def overlap (e₁ e₂ : Event) : Bool :=
   | some a₁, some a₂ => a₁ == a₂
   | _, _ => false
 
+theorem overlap_symm {e₁ e₂ : Event} (h : e₁.overlap e₂ = true) : e₂.overlap e₁ = true := by sorry
+
 def mutuallyScoped (e₁ e₂ : Event) : Bool :=
   match e₁.scope?, e₂.scope? with
   | some s₁, some s₂ => s₁.includes e₁.tid e₂.tid && s₂.includes e₂.tid e₁.tid
   | _, _ => false
+
+theorem mutuallyScoped_symm {e₁ e₂ : Event} (h : e₁.mutuallyScoped e₂ = true) : e₂.mutuallyScoped e₁ = true := by sorry
 
 def conflict (e₁ e₂ : Event) : Bool :=
   e₁.overlap e₂ && (e₁.isWrite || e₂.isWrite)
