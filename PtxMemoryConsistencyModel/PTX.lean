@@ -29,6 +29,23 @@ def po (E : Vector Event n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
   Relation.ofFn fun x y => (e x).tid == (e y).tid && x.val < y.val
 
+def WellFormedPo (po : Relation n) : Prop := ∀ x y z, po.get x z = true → po.get z y = true → po.get x y = true
+
+theorem po_sound {E : Vector Event n} {po : Relation n} (hpo : po = PTX.po E) : WellFormedPo po := by
+    unfold WellFormedPo
+    intro x y z hxz hzy
+    rw [hpo] at hxz hzy
+    unfold PTX.po at hxz hzy
+    simp at hxz hzy
+    obtain ⟨heq, hlt⟩ := hxz
+    obtain ⟨heq', hlt'⟩ := hzy
+    rw [heq'] at heq
+    have hlt'' : x < y := Fin.lt_trans hlt hlt'
+    rw [hpo]
+    unfold PTX.po
+    simp
+    exact ⟨heq, hlt''⟩
+
 def poLoc (E : Vector Event n) (po : Relation n) : Relation n :=
   let e : Fin n → Event := fun i => E[i]
   po.filter fun x y => (e x).overlap (e y)
@@ -158,17 +175,6 @@ theorem patternAcq_iff_eq_PatternAcq (E : Vector Event n) (po poLoc : Relation n
       exact ⟨⟨hpo, hRSx⟩, hAFy⟩
 
 /-! Witness Relations -/
-def WellFormedRf (E : Vector Event n) (rf : Relation n) : Prop :=
-  ∀ (w r), rf.get w r = true →
-    E[w].isWrite = true ∧ E[r].isRead = true ∧ E[w].overlap E[r] = true ∧ ∀ w', w' ≠ w → rf.get w' r = false
-
-def wellFormedRf (E : Vector Event n) (rf : Relation n) : Bool :=
-  let e : Fin n → Event := fun i => E[i]
-  rf.allEdges fun w r =>
-    (e w).isWrite && (e r).isRead && (e w).overlap (e r) &&
-      (List.finRange n).all fun w' =>
-        w' == w || !rf.get w' r
-
 def enumerateRf (E : Vector Event n) : List (Relation n) :=
   let e : Fin n → Event := fun i => E[i]
   let reads : List (Fin n) :=
@@ -186,6 +192,17 @@ def enumerateRf (E : Vector Event n) : List (Relation n) :=
         match w with
         | none => rel
         | some w' => rel.addEdge w' r
+
+def WellFormedRf (E : Vector Event n) (rf : Relation n) : Prop :=
+  ∀ (w r), rf.get w r = true →
+    E[w].isWrite = true ∧ E[r].isRead = true ∧ E[w].overlap E[r] = true ∧ ∀ w', w' ≠ w → rf.get w' r = false
+
+def wellFormedRf (E : Vector Event n) (rf : Relation n) : Bool :=
+  let e : Fin n → Event := fun i => E[i]
+  rf.allEdges fun w r =>
+    (e w).isWrite && (e r).isRead && (e w).overlap (e r) &&
+      (List.finRange n).all fun w' =>
+        w' == w || !rf.get w' r
 
 theorem wellFormedRf_iff_eq_WellFormedRf {E : Vector Event n} {rf : Relation n} :
     wellFormedRf E rf = true ↔ WellFormedRf E rf := by
@@ -212,23 +229,6 @@ theorem wellFormedRf_iff_eq_WellFormedRf {E : Vector Event n} {rf : Relation n} 
 
 theorem enumerateRf_sound {E: Vector Event n} {rf : Relation n} (hrf : rf ∈ enumerateRf E) :
     WellFormedRf E rf := by sorry
-
-def WellFormedCo (E : Vector Event n) (co ms : Relation n) : Prop :=
-  (∀ w₁ w₂, co.get w₁ w₂ = true →
-      E[w₁].isWrite = true ∧ E[w₂].isWrite = true ∧ E[w₁].overlap E[w₂] = true) ∧
-  co.irreflexive = true ∧ co.transitive = true ∧
-  (∀ w₁ w₂, w₁ ≠ w₂ → E[w₁].isWrite = true → E[w₂].isWrite = true → E[w₁].overlap E[w₂] = true → ms.get w₁ w₂ = true →
-      co.get w₁ w₂ = true ∨ co.get w₂ w₁ = true)
-
-def wellFormedCo (E : Vector Event n) (co ms : Relation n) : Bool :=
-  let e : Fin n → Event := fun i => E[i]
-  let writeToWriteOverlap := Relation.allEdges co
-    fun i j => (e i).isWrite && (e j).isWrite && (e i).overlap (e j)
-  let everyMorallyStrongPair :=
-    (List.finRange n).all fun i =>
-      (List.finRange n).all fun j =>
-        !((e i).isWrite && (e j).isWrite && (e i).overlap (e j) && ms.get i j) || co.get i j || co.get j i
-  writeToWriteOverlap && co.irreflexive && co.transitive && everyMorallyStrongPair
 
 def enumerateCo (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
   let e : Fin n → Event := fun i => E[i]
@@ -261,11 +261,42 @@ def enumerateCo (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
     acc.flatMap fun rel =>
       rs.map fun r => rel.union r
 
+def WellFormedCo (E : Vector Event n) (co ms : Relation n) : Prop :=
+  (∀ w₁ w₂, co.get w₁ w₂ = true →
+      E[w₁].isWrite = true ∧ E[w₂].isWrite = true ∧ E[w₁].overlap E[w₂] = true) ∧
+  co.irreflexive = true ∧ co.transitive = true ∧
+  (∀ w₁ w₂, w₁ ≠ w₂ → E[w₁].isWrite = true → E[w₂].isWrite = true → E[w₁].overlap E[w₂] = true → ms.get w₁ w₂ = true →
+      co.get w₁ w₂ = true ∨ co.get w₂ w₁ = true)
+
+def wellFormedCo (E : Vector Event n) (co ms : Relation n) : Bool :=
+  let e : Fin n → Event := fun i => E[i]
+  let writeToWriteOverlap := Relation.allEdges co
+    fun i j => (e i).isWrite && (e j).isWrite && (e i).overlap (e j)
+  let everyMorallyStrongPair :=
+    (List.finRange n).all fun i =>
+      (List.finRange n).all fun j =>
+        !((e i).isWrite && (e j).isWrite && (e i).overlap (e j) && ms.get i j) || co.get i j || co.get j i
+  writeToWriteOverlap && co.irreflexive && co.transitive && everyMorallyStrongPair
+
 theorem wellFormedCo_iff_eq_WellFormedCo {E : Vector Event n} {co ms : Relation n} :
     wellFormedCo E co ms = true ↔ WellFormedCo E co ms := by sorry
 
 theorem enumerateCo_sound {E : Vector Event n} {co ms : Relation n} (hco : co ∈ enumerateCo E ms) :
     WellFormedCo E co ms := by sorry
+
+def enumerateSc (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
+  let e : Fin n → Event := fun i => E[i]
+  let fences : List (Fin n) :=
+    (List.finRange n).filterMap fun f =>
+      if (e f).isFenceSc then some f else none
+  let msFences : List (Fin n × Fin n) :=
+    fences.zipIdx.flatMap fun (f, idx) =>
+      (fences.drop (idx + 1)).filterMap fun f' =>
+        if ms.get f f' then some (f, f') else none
+  msFences.foldl (init := [Relation.new_empty n]) fun acc (f, f') =>
+    let acc' := acc.flatMap fun rel =>
+      [rel.addEdge f f', rel.addEdge f' f]
+    acc'.filter fun rel => rel.acyclic
 
 def WellFormedSc (E : Vector Event n) (sc ms : Relation n) : Prop :=
   (∀ f f', sc.get f f' = true →
@@ -284,20 +315,6 @@ def wellFormedSc (E : Vector Event n) (sc ms : Relation n) : Bool :=
       (List.finRange n).all fun f' =>
         !((e f).isFenceSc && (e f').isFenceSc && ms.get f f') || sc.get f f' || sc.get f' f
   msFenceToFence && everyMsPair && sc.acyclic
-
-def enumerateSc (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
-  let e : Fin n → Event := fun i => E[i]
-  let fences : List (Fin n) :=
-    (List.finRange n).filterMap fun f =>
-      if (e f).isFenceSc then some f else none
-  let msFences : List (Fin n × Fin n) :=
-    fences.zipIdx.flatMap fun (f, idx) =>
-      (fences.drop (idx + 1)).filterMap fun f' =>
-        if ms.get f f' then some (f, f') else none
-  msFences.foldl (init := [Relation.new_empty n]) fun acc (f, f') =>
-    let acc' := acc.flatMap fun rel =>
-      [rel.addEdge f f', rel.addEdge f' f]
-    acc'.filter fun rel => rel.acyclic
 
 theorem wellFormedSc_iff_eq_WellFormedSc {E: Vector Event n} {sc ms : Relation n} :
     wellFormedSc E sc ms = true ↔ WellFormedSc E sc ms := by
@@ -435,13 +452,35 @@ theorem obs_iff_eq_Obs (ms rf rmw : Relation n) (w r : Fin n) :
     · induction h4 with
       | @single r hsingle =>
         simp at hsingle
-        obtain ⟨z₂, h5, h6⟩ := hsingle
-        exact .step (.base h1) h5 (.base h6)
+        obtain ⟨z₂, hrmw, hmsrf⟩ := hsingle
+        exact .step (.base h1) hrmw (.base hmsrf)
       | @tail z₁' r _ h6 ih =>
         simp at h6
         obtain ⟨z₂, hrmw, hmsfr⟩ := h6
         exact .step ih hrmw (.base hmsfr)
-  · sorry
+  · intro h
+    induction h with
+    | @base w r hmsrf =>
+      unfold obs
+      simp
+      exists r
+      unfold Relation.star Relation.opt
+      simp
+      exact hmsrf
+    | @step w z₁ z₂ r _ hrmw _ ih ih' =>
+      unfold obs at ih ih'
+      simp only [Relation.comp_eq_true, Relation.get_intersect, Bool.and_eq_true] at ih ih'
+      obtain ⟨k, hk, hstar⟩ := ih
+      obtain ⟨k', hk', hstar'⟩ := ih'
+      rw [Relation.star_iff_eq_Star] at hstar hstar'
+      have hstep : (rmw.comp (ms.intersect rf)).toProp z₁ k' := by
+        simp only [Relation.toProp, Relation.comp_eq_true, Relation.get_intersect, Bool.and_eq_true]
+        exact ⟨z₂, hrmw, hk'⟩
+      unfold obs
+      simp
+      refine ⟨k, hk, ?_⟩
+      rw [Relation.star_iff_eq_Star]
+      exact (hstar.tail hstep).trans hstar'
 
 inductive Sw (ms patternRel patternAcq obs syncBarrier sc : Fin n → Fin n → Prop) : Fin n → Fin n → Prop
   | releaseAcquire {x y w r : Fin n} : ms x y → patternRel x w → obs w r → patternAcq r y → Sw ms patternRel patternAcq obs syncBarrier sc x y
@@ -509,8 +548,116 @@ inductive CauseBase (po sw : Fin n → Fin n → Prop) : Fin n → Fin n → Pro
 def causeBase (po sw : Relation n) : Relation n :=
   ((po.opt.comp sw).comp po.opt).plus
 
-theorem causeBase_iff_eq_CauseBase (po sw : Relation n) (x y : Fin n) :
-    (causeBase po sw).get x y = true ↔ CauseBase po.toProp sw.toProp x y := by sorry
+theorem causeBase_iff_eq_CauseBase (po sw : Relation n) (htrans : ∀ x y z, po.get x z → po.get z y → po.get x y)
+    (x y : Fin n) : (causeBase po sw).get x y = true ↔ CauseBase po.toProp sw.toProp x y := by
+  constructor
+  · intro h
+    unfold causeBase at h
+    rw [Relation.plus_iff_eq_TransGen] at h
+    induction h with
+    | @single y hcb =>
+      simp at hcb
+      obtain ⟨z, h1, h2⟩ := hcb
+      rcases h1 with hsw | hHead
+      · rcases h2 with rfl | hpo
+        · exact .sync hsw
+        · exact .tail (.sync hsw) hpo
+      · obtain ⟨a, hpo, hsw⟩ := hHead
+        rcases h2 with rfl | hpo'
+        · exact .head hpo (.sync hsw)
+        · exact .head hpo (.tail (.sync hsw) hpo')
+    | @tail z y _ hcb ih =>
+      simp at hcb
+      obtain ⟨w, h1, h2⟩ := hcb
+      rcases h1 with hsw | hHead
+      · rcases h2 with rfl | hpo
+        · exact .trans ih (.sync hsw)
+        · exact .trans ih (.tail (.sync hsw) hpo)
+      · obtain ⟨a, hpo, hsw⟩ := hHead
+        rcases h2 with rfl | hpo'
+        · exact .trans ih (.head hpo (.sync hsw))
+        · exact .trans ih (.head hpo (.tail (.sync hsw) hpo'))
+  · intro h
+    induction h with
+    | @sync x y hsw =>
+      unfold causeBase
+      rw [Relation.plus_iff_eq_TransGen]
+      have hcb : ((po.opt.comp sw).comp po.opt).get x y = true := by
+        simp
+        exists y
+        simp
+        exact .inl hsw
+      exact .single hcb
+    | @head x y z hpoxz hcb ih =>
+      unfold causeBase
+      rw [Relation.plus_iff_eq_TransGen]
+      unfold causeBase at ih
+      rw [Relation.plus_iff_eq_TransGen] at ih
+      clear hcb
+      induction ih with
+      | @single y hcb =>
+        simp only [Relation.get_toProp, Relation.comp_eq_true] at hcb
+        obtain ⟨k, ⟨k', hpozk', hsw⟩, hpoky⟩ := hcb
+        have hpoxk' : po.opt.get x k' = true := by
+          simp at hpozk'
+          rcases hpozk' with rfl | hpozk'
+          · simp
+            exact .inr hpoxz
+          · simp
+            right
+            simp only [Relation.get_toProp] at hpoxz
+            exact htrans x k' z hpoxz hpozk'
+        have hcbxy : ((po.opt.comp sw).comp po.opt).get x y = true := by
+          simp only [Relation.comp_eq_true]
+          exact ⟨k, ⟨k', hpoxk', hsw⟩, hpoky⟩
+        exact .single hcbxy
+      | @tail w y _ hwy ih =>
+        exact .tail ih hwy
+    | @tail x y z hcb hpozy ih =>
+      unfold causeBase
+      rw [Relation.plus_iff_eq_TransGen]
+      unfold causeBase at ih
+      rw [Relation.plus_iff_eq_TransGen] at ih
+      clear hcb
+      cases ih with
+      | single hcb =>
+        simp only [Relation.get_toProp, Relation.comp_eq_true] at hcb
+        obtain ⟨k, ⟨k', hpoxk', hsw⟩, hpokz⟩ := hcb
+        have hpoky : po.opt.get k y = true := by
+          simp at hpokz
+          rcases hpokz with rfl | hpokz
+          · simp
+            exact .inr hpozy
+          · simp
+            right
+            simp only [Relation.get_toProp] at hpozy
+            exact htrans k y z hpokz hpozy
+        have hcb : ((po.opt.comp sw).comp po.opt).get x y = true := by
+          simp only [Relation.comp_eq_true]
+          exact ⟨k, ⟨k', hpoxk', hsw⟩, hpoky⟩
+        exact .single hcb
+      | @tail w _ hxw hwz =>
+        simp only [Relation.get_toProp, Relation.comp_eq_true] at hwz
+        obtain ⟨k, ⟨k', hpowk', hsw⟩, hpokz⟩ := hwz
+        have hpoky : po.opt.get k y = true := by
+          simp at hpokz
+          rcases hpokz with rfl | hpokz
+          · simp
+            exact .inr hpozy
+          · simp
+            right
+            simp only [Relation.get_toProp] at hpozy
+            exact htrans k y z hpokz hpozy
+        have hwy : ((po.opt.comp sw).comp po.opt).get w y = true := by
+          simp only [Relation.comp_eq_true]
+          exact ⟨k, ⟨k', hpowk', hsw⟩, hpoky⟩
+        exact .tail hxw hwy
+    | @trans x y z _ _ ih ih' =>
+      unfold causeBase at ih ih'
+      rw [Relation.plus_iff_eq_TransGen] at ih ih'
+      unfold causeBase
+      rw [Relation.plus_iff_eq_TransGen]
+      exact .trans ih ih'
 
 inductive Cause (causeBase obs poLoc : Fin n → Fin n → Prop) : Fin n → Fin n → Prop
   | base {x y : Fin n} : causeBase x y → Cause causeBase obs poLoc x y
@@ -734,6 +881,7 @@ theorem co_false_from_asym {w w' : Fin n} (hco : X.co.get w w' = true) (hco' : X
   exact X.co_false_from_irr (htrans w w w' hco hco') hwf
 
 structure IsWf : Prop where
+  wf_po : WellFormedPo X.po
   wf_rf : WellFormedRf X.events X.rf
   wf_sc : WellFormedSc X.events X.sc X.ms
   wf_co : WellFormedCo X.events X.co X.ms
@@ -742,7 +890,7 @@ theorem isWf_of_mem_enumerate {P : WFProgram} {X : Execution P.size}
     (hX : X ∈ enumerate P) : IsWf X := by
   simp only [enumerate, List.mem_flatMap, List.mem_map] at hX
   obtain ⟨_, hrf, _, hsc, _, hco, rfl⟩ := hX
-  exact ⟨enumerateRf_sound hrf, enumerateSc_sound hsc, enumerateCo_sound hco⟩
+  exact ⟨po_sound rfl, enumerateRf_sound hrf, enumerateSc_sound hsc, enumerateCo_sound hco⟩
 
 structure IsDerived : Prop where
   obs_eq : X.obs = PTX.obs X.ms X.rf X.rmw
@@ -792,23 +940,23 @@ theorem sw_from_Sw_rel_acq {x y w z : Fin n} (hms : X.ms.get x z = true) (hobs :
   rw [hD.sw_eq]; exact (sw_iff_eq_Sw X.ms X.patternRel X.obs X.patternAcq X.syncBarrier X.sc x z).mpr hSw
 
 theorem causeBase_from_CauseBase_sync {x y : Fin n} (hsw : X.sw.get x y = true)
-    (hD : IsDerived X) : X.causeBase.get x y = true := by
+    (hD : IsDerived X) (hWf : IsWf X) : X.causeBase.get x y = true := by
   have hCauseBase : CauseBase X.po.toProp X.sw.toProp x y := .sync hsw
-  rw [hD.causeBase_eq]; exact (causeBase_iff_eq_CauseBase X.po X.sw x y).mpr hCauseBase
+  rw [hD.causeBase_eq]; exact (causeBase_iff_eq_CauseBase X.po X.sw hWf.wf_po x y).mpr hCauseBase
 
 theorem causeBase_from_CauseBase_head {x y z : Fin n} (hcb : X.causeBase.get y z = true) (hpo : X.po.get x y = true)
-    (hD : IsDerived X) : X.causeBase.get x z = true := by
+    (hD : IsDerived X) (hWf : IsWf X) : X.causeBase.get x z = true := by
   have hCauseBase1 : CauseBase X.po.toProp X.sw.toProp y z := by
-    rw [hD.causeBase_eq] at hcb; exact (causeBase_iff_eq_CauseBase X.po X.sw y z).mp hcb
+    rw [hD.causeBase_eq] at hcb; exact (causeBase_iff_eq_CauseBase X.po X.sw hWf.wf_po y z).mp hcb
   have hCauseBase2 : CauseBase X.po.toProp X.sw.toProp x z := .head hpo hCauseBase1
-  rw [hD.causeBase_eq]; exact (causeBase_iff_eq_CauseBase X.po X.sw x z).mpr hCauseBase2
+  rw [hD.causeBase_eq]; exact (causeBase_iff_eq_CauseBase X.po X.sw hWf.wf_po x z).mpr hCauseBase2
 
 theorem causeBase_from_CauseBase_tail {x y z : Fin n} (hcb : X.causeBase.get x y = true) (hpo : X.po.get y z = true)
-    (hD : IsDerived X) : X.causeBase.get x z = true := by
+    (hD : IsDerived X) (hWf : IsWf X) : X.causeBase.get x z = true := by
   have hCauseBase1 : CauseBase X.po.toProp X.sw.toProp x y := by
-    rw [hD.causeBase_eq] at hcb; exact (causeBase_iff_eq_CauseBase X.po X.sw x y).mp hcb
+    rw [hD.causeBase_eq] at hcb; exact (causeBase_iff_eq_CauseBase X.po X.sw hWf.wf_po x y).mp hcb
   have hCauseBase2 : CauseBase X.po.toProp X.sw.toProp x z := .tail hCauseBase1 hpo
-  rw [hD.causeBase_eq]; exact (causeBase_iff_eq_CauseBase X.po X.sw x z).mpr hCauseBase2
+  rw [hD.causeBase_eq]; exact (causeBase_iff_eq_CauseBase X.po X.sw hWf.wf_po x z).mpr hCauseBase2
 
 theorem cause_from_Cause_causeBase {x y : Fin n} (hcb : X.causeBase.get x y = true)
     (hD : IsDerived X) : X.cause.get x y = true := by
@@ -1016,7 +1164,7 @@ theorem mp_forbidden (X : Execution mp.size) (hX : X ∈ enumerate mp) (hc : X.c
   have hpo2 : X.po.get r0 r1 = true := by
     subst hXeq; dsimp only; decide +kernel
   have hcb : X.causeBase.get w0 r1 = true :=
-    X.causeBase_from_CauseBase_tail (X.causeBase_from_CauseBase_head (X.causeBase_from_CauseBase_sync hsw hD) hpo1 hD) hpo2 hD
+    X.causeBase_from_CauseBase_tail (X.causeBase_from_CauseBase_head (X.causeBase_from_CauseBase_sync hsw hD hWf) hpo1 hD hWf) hpo2 hD hWf
   have hcause : X.cause.get w0 r1 = true :=
     X.cause_from_Cause_causeBase hcb hD
   have hfr : X.fr.get r1 w0 = true := by
@@ -1027,9 +1175,8 @@ theorem mp_forbidden (X : Execution mp.size) (hX : X ∈ enumerate mp) (hc : X.c
       simp at hrf
       obtain ⟨hWw, - , hOwr1, -⟩ := hWf.wf_rf w r1 hrf
       obtain rfl := hUniq2 w hWw hOwr1
-      have hVwr1 := X.value_from_rf_source hrf
+      have hVwr1 := X.value_from_rf_source hrf hVr1 hWf.wf_rf
       rw [hVw0] at hVwr1
-      rw [hVr1] at hVwr1
       cases hVwr1
     exact X.fr_from_Fr_init hnorf hRr1 hWw0 hOr1w0 hD hWf
   exact X.causality_false_from_irr (by simp; exact .inr hfr) hcause hc
@@ -1115,7 +1262,7 @@ theorem sb_forbidden (X : Execution sb.size) (hX : X ∈ enumerate sb) (hc : X.c
     have hpo2 : X.po.get f1 r1 = true := by
       subst hXeq; dsimp only; decide +kernel
     have hcb : X.causeBase.get w0 r1 = true :=
-      X.causeBase_from_CauseBase_tail (X.causeBase_from_CauseBase_head (X.causeBase_from_CauseBase_sync hsw hD) hpo1 hD) hpo2 hD
+      X.causeBase_from_CauseBase_tail (X.causeBase_from_CauseBase_head (X.causeBase_from_CauseBase_sync hsw hD hWf) hpo1 hD hWf) hpo2 hD hWf
     have hcause : X.cause.get w0 r1 = true :=
       X.cause_from_Cause_causeBase hcb hD
     have hfr : X.fr.get r1 w0 = true := by
@@ -1126,9 +1273,8 @@ theorem sb_forbidden (X : Execution sb.size) (hX : X ∈ enumerate sb) (hc : X.c
         simp at hrf
         obtain ⟨hWw, -, hOwr1, -⟩ := hWf.wf_rf w r1 hrf
         obtain rfl := hUniq1 w hWw hOwr1
-        have hVwr1 := X.value_from_rf_source hrf
+        have hVwr1 := X.value_from_rf_source hrf hVr1 hWf.wf_rf
         rw [hVw0] at hVwr1
-        rw [hVr1] at hVwr1
         cases hVwr1
       exact X.fr_from_Fr_init hnrf hRr1 hWw0 hOr1w0 hD hWf
     exact X.causality_false_from_irr (by simp; exact .inr hfr) hcause hc
@@ -1138,7 +1284,7 @@ theorem sb_forbidden (X : Execution sb.size) (hX : X ∈ enumerate sb) (hc : X.c
     have hpo2 : X.po.get f0 r0 = true := by
       subst hXeq; dsimp only; decide +kernel
     have hcb : X.causeBase.get w1 r0 = true :=
-      X.causeBase_from_CauseBase_tail (X.causeBase_from_CauseBase_head (X.causeBase_from_CauseBase_sync hsw hD) hpo1 hD) hpo2 hD
+      X.causeBase_from_CauseBase_tail (X.causeBase_from_CauseBase_head (X.causeBase_from_CauseBase_sync hsw hD hWf) hpo1 hD hWf) hpo2 hD hWf
     have hcause : X.cause.get w1 r0 = true :=
       X.cause_from_Cause_causeBase hcb hD
     have hfr : X.fr.get r0 w1 = true := by
@@ -1149,9 +1295,8 @@ theorem sb_forbidden (X : Execution sb.size) (hX : X ∈ enumerate sb) (hc : X.c
         simp at hrf
         obtain ⟨hWw, -, hOwr0, -⟩ := hWf.wf_rf w r0 hrf
         obtain rfl := hUniq2 w hWw hOwr0
-        have hVwr0 := X.value_from_rf_source hrf
+        have hVwr0 := X.value_from_rf_source hrf hVr0 hWf.wf_rf
         rw [hVw1] at hVwr0
-        rw [hVr0] at hVwr0
         cases hVwr0
       exact X.fr_from_Fr_init hnrf hRr0 hWw1 hOr0w1 hD hWf
     exact X.causality_false_from_irr (by simp; exact .inr hfr) hcause hc
@@ -1279,8 +1424,7 @@ theorem corr_forbidden (X : Execution corr.size) (hX : X ∈ enumerate corr) (hc
       obtain ⟨w, hrf⟩ := hrf
       obtain ⟨hWw, -, hOwr1, -⟩ := hWf.wf_rf w r1 hrf
       obtain rfl := hUniq0 w hWw hOwr1
-      have hVwr1 := X.value_from_rf_source hrf
-      rw [hVr1] at hVwr1
+      have hVwr1 := X.value_from_rf_source hrf hVr1 hWf.wf_rf
       rw [hVw0] at hVwr1
       cases hVwr1
     exact X.fr_from_Fr_init hnrf hRr1 hWw0 hOr1w0 hD hWf
