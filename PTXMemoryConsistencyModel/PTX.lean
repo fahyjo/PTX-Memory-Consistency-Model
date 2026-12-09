@@ -260,6 +260,9 @@ theorem wellFormedRf_iff_eq_WellFormedRf {E : Vector Event n} {rf : Relation n} 
 theorem enumerateRf_sound {E: Vector Event n} {rf : Relation n} (hrf : rf ∈ enumerateRf E) :
     WellFormedRf E rf := by sorry
 
+theorem enumerateRf_complete {E: Vector Event n} {rf : Relation n} (hrf : WellFormedRf E rf) :
+    rf ∈ enumerateRf E := by sorry
+
 def enumerateCo (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
   let e : Fin n → Event := fun i => E[i]
   let addrs : List Addr :=
@@ -279,11 +282,11 @@ def enumerateCo (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
       ws.partition fun (w₁, w₂) =>
         ms.get w₁ w₂
   let relations : List (List (Relation n)) :=
-    msMw.map fun (ms, mw) =>
-      let rs := ms.foldl (init := [Relation.empty n]) fun acc (w₁, w₂) =>
+    msMw.map fun (msPairs, mwPairs) =>
+      let rs := msPairs.foldl (init := [Relation.empty n]) fun acc (w₁, w₂) =>
         acc.flatMap fun r =>
           [r.addEdge w₁ w₂, r.addEdge w₂ w₁]
-      let rs := mw.foldl (init := rs) fun acc (w₁, w₂) =>
+      let rs := mwPairs.foldl (init := rs) fun acc (w₁, w₂) =>
         acc.flatMap fun r =>
           [r, r.addEdge w₁ w₂, r.addEdge w₂ w₁]
       rs.filter fun r => r.irreflexive && r.transitive
@@ -301,18 +304,21 @@ def WellFormedCo (E : Vector Event n) (co ms : Relation n) : Prop :=
 def wellFormedCo (E : Vector Event n) (co ms : Relation n) : Bool :=
   let e : Fin n → Event := fun i => E[i]
   let writeToWriteOverlap := Relation.allEdges co
-    fun i j => (e i).isWrite && (e j).isWrite && (e i).overlap (e j)
+    fun w w' => (e w).isWrite && (e w').isWrite && (e w).overlap (e w')
   let everyMorallyStrongPair :=
-    (List.finRange n).all fun i =>
-      (List.finRange n).all fun j =>
-        !((e i).isWrite && (e j).isWrite && (e i).overlap (e j) && ms.get i j) || co.get i j || co.get j i
+    (List.finRange n).all fun w =>
+      (List.finRange n).all fun w' =>
+        !((w != w') && (e w).isWrite && (e w').isWrite && (e w).overlap (e w') && ms.get w w') || co.get w w' || co.get w' w
   writeToWriteOverlap && co.irreflexive && co.transitive && everyMorallyStrongPair
 
 theorem wellFormedCo_iff_eq_WellFormedCo {E : Vector Event n} {co ms : Relation n} :
     wellFormedCo E co ms = true ↔ WellFormedCo E co ms := by sorry
 
-theorem enumerateCo_sound {E : Vector Event n} {co ms : Relation n} (hco : co ∈ enumerateCo E ms) :
+theorem enumerateCo_sound {E : Vector Event n} {co ms : Relation n} (hco : co ∈ enumerateCo E ms) (hms : WellFormedMs ms) :
     WellFormedCo E co ms := by sorry
+
+theorem enumerateCo_complete {E : Vector Event n} {co ms : Relation n} (hco : WellFormedCo E co ms) (hms : WellFormedMs ms) :
+    co ∈ enumerateCo E ms := by sorry
 
 def enumerateSc (E : Vector Event n) (ms : Relation n) : List (Relation n) :=
   let e : Fin n → Event := fun i => E[i]
@@ -389,8 +395,11 @@ theorem wellFormedSc_iff_eq_WellFormedSc {E: Vector Event n} {sc ms : Relation n
         simp at h3
         exact h3 f
 
-theorem enumerateSc_sound {E: Vector Event n} {sc ms : Relation n} (hsc : sc ∈ enumerateSc E ms) (hWfMs : WellFormedMs ms) :
+theorem enumerateSc_sound {E: Vector Event n} {sc ms : Relation n} (hsc : sc ∈ enumerateSc E ms) (hms : WellFormedMs ms) :
     WellFormedSc E sc ms := by sorry
+
+theorem enumerateSc_complete {E: Vector Event n} {sc ms : Relation n} (hsc : WellFormedSc E sc ms) (hms : WellFormedMs ms) :
+    sc ∈ enumerateSc E ms := by sorry
 
 /-! Derived Relations -/
 inductive Fr (rf co doOverlap : Fin n → Fin n → Prop) (isRead isWrite : Fin n → Prop) : Fin n → Fin n → Prop
@@ -514,25 +523,10 @@ theorem obs_iff_eq_Obs (ms rf rmw : Relation n) (w r : Fin n) :
       rw [Relation.star_iff_eq_Star]
       exact (hstar.tail hstep).trans hstar'
 
-inductive Sw (ms patternRel patternAcq obs syncBarrier sc : Fin n → Fin n → Prop) : Fin n → Fin n → Prop
-  | releaseAcquire {x y w r : Fin n} : ms x y → patternRel x w → obs w r → patternAcq r y → Sw ms patternRel patternAcq obs syncBarrier sc x y
-  | syncBarrier {x y : Fin n} : syncBarrier x y → Sw ms patternRel patternAcq obs syncBarrier sc x y
-  | sc {x y : Fin n} : sc x y → Sw ms patternRel patternAcq obs syncBarrier sc x y
-
-theorem Sw.iff_eq_Union_Intersect_Comp_Comp {x y : Fin n} {ms patternRel patternAcq obs syncBarrier sc : Fin n → Fin n → Prop} :
-    Sw ms patternRel patternAcq obs syncBarrier sc x y ↔ Relation.Union (Relation.Union (Relation.Intersect ms (Relation.Comp (Relation.Comp patternRel obs) patternAcq)) syncBarrier) sc x y := by
-  constructor
-  · intro h
-    cases h with
-    | releaseAcquire hms hrel hobs hacq =>
-      simp only [Relation.Union, Relation.Intersect, Relation.Comp]
-      exact Or.inl (Or.inl ⟨hms, _, ⟨_, hrel, hobs⟩, hacq⟩)
-    | syncBarrier h => exact Or.inl (Or.inr h)
-    | sc h => exact Or.inr h
-  · rintro ((⟨hms, _, ⟨_, hrel, hobs⟩, hacq⟩ | h ) | h)
-    · exact .releaseAcquire hms hrel hobs hacq
-    · exact .syncBarrier h
-    · exact .sc h
+inductive Sw (ms patternRel obs patternAcq syncBarrier sc : Fin n → Fin n → Prop) : Fin n → Fin n → Prop
+  | releaseAcquire {x y w r : Fin n} : ms x y → patternRel x w → obs w r → patternAcq r y → Sw ms patternRel obs patternAcq syncBarrier sc x y
+  | syncBarrier {x y : Fin n} : syncBarrier x y → Sw ms patternRel obs patternAcq syncBarrier sc x y
+  | sc {x y : Fin n} : sc x y → Sw ms patternRel obs patternAcq syncBarrier sc x y
 
 def sw (ms patternRel obs patternAcq syncBarrier sc : Relation n) : Relation n :=
   let releaseAcquire := ms.intersect ((patternRel.comp obs).comp patternAcq)
@@ -540,7 +534,7 @@ def sw (ms patternRel obs patternAcq syncBarrier sc : Relation n) : Relation n :
 
 theorem sw_iff_eq_Sw (ms patternRel obs patternAcq syncBarrier sc : Relation n) (x y : Fin n) :
     (sw ms patternRel obs patternAcq syncBarrier sc).get x y = true ↔
-      Sw ms.toProp patternRel.toProp patternAcq.toProp obs.toProp syncBarrier.toProp sc.toProp x y := by
+      Sw ms.toProp patternRel.toProp obs.toProp patternAcq.toProp syncBarrier.toProp sc.toProp x y := by
   constructor
   · intro h
     unfold sw at h
@@ -778,7 +772,7 @@ def Coherence : Prop := ∀ (w w' : Fin n), X.cause.get w w' = true → X.isWrit
 
 def FenceSc : Prop := ∀ (f f' : Fin n), X.sc.get f f' = true → X.cause.get f' f = false
 
-def Atomicity : Prop := ∀ (z₁ z₂ w : Fin n), X.ms.get z₁ w = true → X.fr.get z₁ w = true → X.ms.get w z₂ → X.co.get w z₂ = true → X.rmw.get z₁ z₂ = false
+def Atomicity : Prop := ∀ (z₁ z₂ w : Fin n), X.ms.get z₁ w = true → X.fr.get z₁ w = true → X.ms.get w z₂ = true → X.co.get w z₂ = true → X.rmw.get z₁ z₂ = false
 
 def NoThinAir : Prop := ∀ (x : Fin n), ¬ Relation.TransGen (X.rf.union X.dep).toProp x x
 
@@ -923,7 +917,7 @@ theorem isWf_of_mem_enumerate {P : WFProgram} {X : Execution P.size}
     (hX : X ∈ enumerate P) : IsWf X := by
   simp only [enumerate, List.mem_flatMap, List.mem_map] at hX
   obtain ⟨_, hrf, _, hsc, _, hco, rfl⟩ := hX
-  exact ⟨po_sound rfl, ms_sound rfl, enumerateRf_sound hrf, enumerateSc_sound hsc (ms_sound rfl), enumerateCo_sound hco⟩
+  exact ⟨po_sound rfl, ms_sound rfl, enumerateRf_sound hrf, enumerateSc_sound hsc (ms_sound rfl), enumerateCo_sound hco (ms_sound rfl)⟩
 
 structure IsDerived : Prop where
   obs_eq : X.obs = PTX.obs X.ms X.rf X.rmw
@@ -961,14 +955,14 @@ theorem obs_from_Obs_base {w r : Fin n} (hms : X.ms.get w r = true) (hrf : X.rf.
 
 theorem sw_from_Sw_sc {f1 f2 : Fin n} (hsc : X.sc.get f1 f2 = true)
     (hD : IsDerived X) : X.sw.get f1 f2 = true := by
-  have hSw : Sw X.ms.toProp X.patternRel.toProp X.patternAcq.toProp X.obs.toProp
+  have hSw : Sw X.ms.toProp X.patternRel.toProp X.obs.toProp X.patternAcq.toProp
     X.syncBarrier.toProp X.sc.toProp f1 f2 := .sc hsc
   rw [hD.sw_eq]; exact (sw_iff_eq_Sw X.ms X.patternRel X.obs X.patternAcq X.syncBarrier X.sc f1 f2).mpr hSw
 
 theorem sw_from_Sw_rel_acq {x y w z : Fin n} (hms : X.ms.get x z = true) (hobs : X.obs.get y w = true)
     (hrel : X.patternRel.get x y = true) (hacq : X.patternAcq.get w z = true)
       (hD : IsDerived X) : X.sw.get x z = true := by
-  have hSw : Sw X.ms.toProp X.patternRel.toProp X.patternAcq.toProp X.obs.toProp
+  have hSw : Sw X.ms.toProp X.patternRel.toProp X.obs.toProp X.patternAcq.toProp
     X.syncBarrier.toProp X.sc.toProp x z := .releaseAcquire hms hrel hobs hacq
   rw [hD.sw_eq]; exact (sw_iff_eq_Sw X.ms X.patternRel X.obs X.patternAcq X.syncBarrier X.sc x z).mpr hSw
 
